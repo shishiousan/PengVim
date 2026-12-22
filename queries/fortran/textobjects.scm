@@ -1,5 +1,11 @@
 ; Author: Shion Shimizu 
-; update: 2026-04-25
+; update: 2026-12-22
+;
+; NOTE: never end a pattern with a quantified capture followed by a trailing
+; anchor, e.g. `(_)+ @x .)`: tree-sitter returns no match once 2+ nodes would be
+; captured. And `(_)+ @x . [(a) (b)]` is greedy: `(_)+` swallows (a) and stops
+; at (b). Use first/last captures (see if_statement) when a body must stop at
+; the first of several possible siblings.
 
 ; class objects
 
@@ -10,24 +16,36 @@
   . 
   (end_program_statement))) @class.outer
 
-((derived_type_definition
+(derived_type_definition) @class.outer
+
+(derived_type_definition
   (derived_type_statement)
   .
-  (_)+ @class.inner
-  . 
+  (_) @class.inner
+  .
   [
-  (derived_type_procedures)
-  (end_type_statement)
-  ])) @class.outer
+   (derived_type_procedures)
+   (end_type_statement)
+  ])
+
+(derived_type_definition
+  (derived_type_statement)
+  .
+  (_) @class.inner
+  (_) @class.inner @_last
+  .
+  [
+   (derived_type_procedures)
+   (end_type_statement)
+  ]
+  (#not-lua-match? @_last "^[Cc][Oo][Nn][Tt][Aa][Ii][Nn][Ss]"))
 
 (derived_type_procedures) @class.outer
 
-((derived_type_procedures
+(derived_type_procedures
   (contains_statement)
   .
-  (_)+ @class.inner
-  . 
-  )) 
+  (_)+ @class.inner)
 
 ((module
   (module_statement)
@@ -86,67 +104,76 @@
 
 (if_statement) @conditional.outer
 
-((if_statement
-   (parenthesized_expression)
-   . 
-   (_)+ @conditional.inner
-   .
-   [
-    (elseif_clause)
-    (else_clause)
-    (end_if_statement)
-   ]))
-
-((elseif_clause 
-  (parenthesized_expression)
-  . 
-  (_)+ @conditional.inner
+; (comment)* skips a trailing `! comment` on the `then` line, which would
+; otherwise make a linewise `ic` include the `if (...) then` line.
+(if_statement
+  "then"
   .
-  ))
-
-((else_clause 
-  . 
-  (_)+ @conditional.inner
+  (comment)*
   .
-  ))
+  (_) @conditional.inner @_first
+  .
+  [
+   (elseif_clause)
+   (else_clause)
+   (end_if_statement)
+  ]
+  (#not-lua-match? @_first "^!"))
+
+(if_statement
+  "then"
+  .
+  (comment)*
+  .
+  (_) @conditional.inner @_first
+  (_) @conditional.inner @_last
+  .
+  [
+   (elseif_clause)
+   (else_clause)
+   (end_if_statement)
+  ]
+  (#not-lua-match? @_first "^!")
+  (#not-lua-match? @_last "^[Ee][Ll][Ss][Ee][%s!]"))
+
+(elseif_clause
+  "then"
+  (_)+ @conditional.inner)
+
+(else_clause
+  (_)+ @conditional.inner)
 
 (select_case_statement) @conditional.outer
 
 (select_case_statement
-   (selector)
-   . 
-   (_)+ @conditional.inner
-   .
-   [
-   (end_select_statement)
-   (case_statement)
-   ]) @conditional.outer
-
-((case_statement 
-  (_)
-  . 
+  (selector)
+  .
   (_)+ @conditional.inner
   .
-  ))
+  (end_select_statement))
+
+; first named child is the case selector (or `default`)
+(case_statement
+  .
+  (_)
+  .
+  (_)+ @conditional.inner)
 
 (select_type_statement) @conditional.outer
 
 (select_type_statement
-   (selector)
-   . 
-   (_)+ @conditional.inner
-   .
-   [
-   (end_select_statement)
-   (type_statement)
-   ]) @conditional.outer
-
-((type_statement 
-  (_)
-  . 
+  (selector)
+  .
   (_)+ @conditional.inner
   .
-  ))
+  (end_select_statement))
+
+; first named child is the type guard (or `default`)
+(type_statement
+  .
+  (_)
+  .
+  (_)+ @conditional.inner)
 
 ; block objects
 
@@ -155,3 +182,10 @@
    (_)+ @block.inner
    .
    (end_block_construct_statement))) @block.outer
+
+((associate_statement
+   (association_list)
+   .
+   (_)+ @block.inner
+   .
+   (end_associate_statement))) @block.outer
